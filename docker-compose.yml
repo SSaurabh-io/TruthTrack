@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: truthtrack-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-truthtrack}
+      POSTGRES_USER: ${POSTGRES_USER:-truthtrack}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - truthtrack-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-truthtrack} -d ${POSTGRES_DB:-truthtrack}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+volumes:
+  truthtrack-postgres-data:
