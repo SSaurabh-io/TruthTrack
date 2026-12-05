@@ -81,6 +81,7 @@ export type VerificationReport = {
     summary: string
     explanation: string
     uncertaintyAndMissingInfo: string
+    medicalDisclaimer?: string | null
     model: string
     generatedAt: string
     queries: string[]
@@ -119,12 +120,6 @@ export async function runInvestigation(
     })
 }
 
-export async function getInvestigationReport(
-    id: number,
-): Promise<VerificationReport> {
-    return apiRequest<VerificationReport>(`/api/v1/investigations/${id}/report`)
-}
-
 export async function runInvestigationWithPdf(
     id: number,
     file: File,
@@ -133,11 +128,5 @@ export async function runInvestigationWithPdf(
     formData.append('file', file)
 
     return apiRequest<VerificationReport>(
-        `/api/v1/investigations/${id}/run-pdf`,
-        {
-            method: 'POST',
-            body: formData,
-        },
-    )
+        `/api/v1/investigations/${id}/run-pdf`, { method: 'POST', body: formData, }, ) }  export async function getInvestigationReport( id: number, ): Promise<VerificationReport> { return apiRequest<VerificationReport>(`/api/v1/investigations/${id}/report`)
 }
-

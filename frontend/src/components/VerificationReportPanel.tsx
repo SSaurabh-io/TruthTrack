@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import type {
     EvidenceCitation,
     VerificationReport,
@@ -8,18 +9,105 @@ type Props = {
     onClose: () => void
 }
 
-function verdictStyle(verdict: VerificationReport['verdict']) {
+type ReportTab = 'ALL' | 'SUPPORTING' | 'CONTRADICTING' | 'SOURCES'
+
+function verdictClass(verdict: VerificationReport['verdict']): string {
     switch (verdict) {
         case 'SUPPORTED':
-            return { background: '#113a2b', color: '#6ee7b7', border: '1px solid #1f6f50' }
+            return 'verdict-badge supported'
         case 'CONTRADICTED':
-            return { background: '#3d151b', color: '#fda4af', border: '1px solid #7f1d1d' }
+            return 'verdict-badge contradicted'
         case 'PARTIALLY_SUPPORTED':
         case 'MIXED_EVIDENCE':
-            return { background: '#3b2c12', color: '#fcd34d', border: '1px solid #78551a' }
+            return 'verdict-badge mixed'
         default:
-            return { background: '#1e293b', color: '#cbd5e1', border: '1px solid #475569' }
+            return 'verdict-badge insufficient'
     }
+}
+
+function buildMarkdownReport(report: VerificationReport): string {
+    const lines: string[] = [
+        `# TruthTrack Verification Report (#${report.investigationId})`,
+        '',
+        `**Question / Claim:** ${report.question}`,
+        `**Verdict:** ${report.verdict.replace(/_/g, ' ')}`,
+        `**Model:** ${report.model}`,
+        `**Generated:** ${new Date(report.generatedAt).toISOString()}`,
+        '',
+    ]
+
+    if (report.medicalDisclaimer) {
+        lines.push(`> **${report.medicalDisclaimer}**`, '')
+    }
+
+    lines.push('## Summary', report.summary, '')
+
+    if (report.explanation) {
+        lines.push('## Explanation', report.explanation, '')
+    }
+
+    const contradictions = report.contradictions ?? []
+    if (contradictions.length > 0) {
+        lines.push(`## Detected Contradictions (${contradictions.length})`)
+        for (const c of contradictions) {
+            lines.push(`- ${c.explanation}`)
+        }
+        lines.push('')
+    }
+
+    const appendGroup = (heading: string, items: EvidenceCitation[]) => {
+        lines.push(`## ${heading} (${items.length})`)
+        if (items.length === 0) {
+            lines.push('_None._', '')
+            return
+        }
+        for (const item of items) {
+            const pageTag = item.pageNumber != null ? ` · Page ${item.pageNumber}` : ''
+            lines.push(
+                `- **${item.sourceTitle}** (${item.publisher}${pageTag} · Relevance ${Math.round(item.relevance * 100)}%) — ${item.sourceUrl}`,
+            )
+            if (item.quote) {
+                lines.push(`  - Verified quote: "${item.quote}"`)
+            }
+            if (item.reasoning) {
+                lines.push(`  - Analysis: ${item.reasoning}`)
+            }
+        }
+        lines.push('')
+    }
+
+    appendGroup('Supporting Evidence', report.supportingEvidence)
+    appendGroup('Contradicting Evidence', report.contradictingEvidence)
+    if (report.neutralEvidence.length > 0) {
+        appendGroup('Neutral / Contextual Evidence', report.neutralEvidence)
+    }
+
+    lines.push('## Uncertainty & Missing Information', report.uncertaintyAndMissingInfo, '')
+
+    lines.push(`## Retrieved Sources (${report.sources.length})`)
+    for (const src of report.sources) {
+        lines.push(`- [${src.title}](${src.url}) — ${src.publisher} (${src.provider})`)
+    }
+    lines.push('')
+
+    if (report.queries.length > 0) {
+        lines.push(`**Search queries used:** ${report.queries.join(' · ')}`)
+    }
+
+    return lines.join('\n')
+}
+
+function downloadMarkdownReport(report: VerificationReport) {
+    const markdown = buildMarkdownReport(report)
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `truthtrack-report-${report.investigationId}.md`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
 }
 
 function EvidenceGroup({
@@ -32,14 +120,14 @@ function EvidenceGroup({
     emptyText: string
 }) {
     return (
-        <div style={{ marginTop: '1.25rem' }}>
-            <h3 style={{ marginBottom: '0.5rem' }}>
+        <div style={{ marginTop: '1.4rem' }}>
+            <h3 className="report-heading">
                 {title} ({items.length})
             </h3>
             {items.length === 0 ? (
-                <p style={{ opacity: 0.75 }}>{emptyText}</p>
+                <p className="report-muted">{emptyText}</p>
             ) : (
-                <div style={{ display: 'grid', gap: '0.75rem' }}>
+                <div style={{ display: 'grid', gap: '0.85rem' }}>
                     {items.map((item) => (
                         <article
                             key={item.passageId}
@@ -52,7 +140,7 @@ function EvidenceGroup({
                                     justifyContent: 'space-between',
                                     gap: '0.75rem',
                                     flexWrap: 'wrap',
-                                    marginBottom: '0.5rem',
+                                    marginBottom: '0.6rem',
                                 }}
                             >
                                 {item.sourceUrl.startsWith('http') ? (
@@ -60,16 +148,16 @@ function EvidenceGroup({
                                         href={item.sourceUrl}
                                         target="_blank"
                                         rel="noreferrer"
-                                        style={{ color: '#93c5fd', fontWeight: 600 }}
+                                        className="report-link"
                                     >
                                         {item.sourceTitle} ({item.publisher}) ↗
                                     </a>
                                 ) : (
-                                    <strong style={{ color: '#93c5fd' }}>
+                                    <strong className="report-link">
                                         {item.sourceTitle} ({item.publisher})
                                     </strong>
                                 )}
-                                <span style={{ fontSize: '0.85rem', opacity: 0.8 }}>
+                                <span className="report-meta">
                   Relevance: {Math.round(item.relevance * 100)}%
                                     {item.pageNumber != null ? ` · Page ${item.pageNumber}` : ''}
                                     {` · Passage #${item.passageId}`}
@@ -77,24 +165,15 @@ function EvidenceGroup({
                             </div>
 
                             {item.quote && (
-                                <p
-                                    style={{
-                                        background: 'rgba(147, 197, 253, 0.08)',
-                                        borderLeft: '3px solid #60a5fa',
-                                        padding: '0.5rem 0.75rem',
-                                        marginBottom: '0.6rem',
-                                    }}
-                                >
+                                <p className="report-quote">
                                     <strong>Verified quote:</strong> “{item.quote}”
                                 </p>
                             )}
 
-                            <p style={{ fontStyle: 'italic', opacity: 0.85, marginBottom: '0.5rem' }}>
-                                “{item.passageText}”
-                            </p>
+                            <p className="report-passage">“{item.passageText}”</p>
 
                             {item.reasoning && (
-                                <p style={{ margin: 0 }}>
+                                <p className="report-body">
                                     <strong>Analysis:</strong> {item.reasoning}
                                 </p>
                             )}
@@ -107,7 +186,36 @@ function EvidenceGroup({
 }
 
 export default function VerificationReportPanel({ report, onClose }: Props) {
+    const [activeTab, setActiveTab] = useState<ReportTab>('ALL')
+    const [copied, setCopied] = useState(false)
+
+    useEffect(() => {
+        setActiveTab('ALL')
+        setCopied(false)
+    }, [report.investigationId])
+
     const contradictions = report.contradictions ?? []
+    const supportCount = report.supportingEvidence.length
+    const contradictCount = report.contradictingEvidence.length
+    const neutralCount = report.neutralEvidence.length
+    const totalEvidence = supportCount + contradictCount + neutralCount
+
+    async function handleCopySummary() {
+        const text = [
+            `Claim: ${report.question}`,
+            `Verdict: ${report.verdict.replace(/_/g, ' ')}`,
+            `Summary: ${report.summary}`,
+            `Sources: ${report.sources.length} retrieved (${report.model})`,
+        ].join('\n')
+
+        try {
+            await navigator.clipboard.writeText(text)
+            setCopied(true)
+            window.setTimeout(() => setCopied(false), 2000)
+        } catch {
+            setCopied(false)
+        }
+    }
 
     return (
         <section className="investigation-panel" id="report-panel">
@@ -119,14 +227,36 @@ export default function VerificationReportPanel({ report, onClose }: Props) {
                     <h2>{report.question}</h2>
                 </div>
 
-                <button
-                    className="secondary-button"
-                    type="button"
-                    onClick={onClose}
-                >
-                    Close report
-                </button>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <button
+                        className="secondary-button"
+                        type="button"
+                        onClick={() => void handleCopySummary()}
+                    >
+                        {copied ? 'Copied ✓' : 'Copy summary'}
+                    </button>
+                    <button
+                        className="secondary-button"
+                        type="button"
+                        onClick={() => downloadMarkdownReport(report)}
+                    >
+                        Export Markdown
+                    </button>
+                    <button
+                        className="secondary-button"
+                        type="button"
+                        onClick={onClose}
+                    >
+                        Close
+                    </button>
+                </div>
             </div>
+
+            {report.medicalDisclaimer && (
+                <div className="report-medical-notice">
+                    {report.medicalDisclaimer}
+                </div>
+            )}
 
             <div
                 style={{
@@ -134,114 +264,229 @@ export default function VerificationReportPanel({ report, onClose }: Props) {
                     alignItems: 'center',
                     gap: '0.75rem',
                     flexWrap: 'wrap',
-                    marginBottom: '1rem',
+                    marginBottom: '1.1rem',
                 }}
             >
-        <span
-            style={{
-                ...verdictStyle(report.verdict),
-                padding: '0.35rem 0.75rem',
-                borderRadius: '999px',
-                fontWeight: 700,
-                fontSize: '0.85rem',
-                letterSpacing: '0.04em',
-            }}
-        >
+        <span className={verdictClass(report.verdict)}>
           {report.verdict.replace(/_/g, ' ')}
         </span>
-                <span style={{ fontSize: '0.85rem', opacity: 0.75 }}>
+                <span className="report-muted">
           Model: {report.model} · Generated {new Date(report.generatedAt).toLocaleString()}
         </span>
             </div>
 
-            <div style={{ marginBottom: '1rem' }}>
-                <h3>Summary</h3>
-                <p>{report.summary}</p>
+            <div className="evidence-balance">
+                <div className="balance-legend">
+          <span>
+            <i className="legend-dot support" /> {supportCount} Supporting
+          </span>
+                    <span>
+            <i className="legend-dot contradict" /> {contradictCount} Contradicting
+          </span>
+                    <span>
+            <i className="legend-dot neutral" /> {neutralCount} Neutral
+          </span>
+                    <span className="balance-sources">
+            {report.sources.length} Sources retrieved
+          </span>
+                </div>
+
+                <div className="balance-bar" aria-label="Evidence distribution">
+                    {totalEvidence > 0 ? (
+                        <>
+                            {supportCount > 0 && (
+                                <span
+                                    className="bar-segment support"
+                                    style={{ width: `${(supportCount / totalEvidence) * 100}%` }}
+                                />
+                            )}
+                            {contradictCount > 0 && (
+                                <span
+                                    className="bar-segment contradict"
+                                    style={{ width: `${(contradictCount / totalEvidence) * 100}%` }}
+                                />
+                            )}
+                            {neutralCount > 0 && (
+                                <span
+                                    className="bar-segment neutral"
+                                    style={{ width: `${(neutralCount / totalEvidence) * 100}%` }}
+                                />
+                            )}
+                        </>
+                    ) : (
+                        <span className="bar-segment neutral" style={{ width: '100%' }} />
+                    )}
+                </div>
             </div>
 
-            {report.explanation && (
-                <div style={{ marginBottom: '1rem' }}>
-                    <h3>Explanation</h3>
-                    <p>{report.explanation}</p>
-                </div>
-            )}
+            <div className="report-tabs" role="tablist" aria-label="Report sections">
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'ALL'}
+                    className={`report-tab ${activeTab === 'ALL' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('ALL')}
+                >
+                    Overview
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'SUPPORTING'}
+                    className={`report-tab ${activeTab === 'SUPPORTING' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('SUPPORTING')}
+                >
+                    Supporting ({supportCount})
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'CONTRADICTING'}
+                    className={`report-tab ${activeTab === 'CONTRADICTING' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('CONTRADICTING')}
+                >
+                    Contradicting ({contradictCount})
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'SOURCES'}
+                    className={`report-tab ${activeTab === 'SOURCES' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('SOURCES')}
+                >
+                    Sources ({report.sources.length})
+                </button>
+            </div>
 
-            {contradictions.length > 0 && (
-                <div style={{ marginTop: '1.25rem' }}>
-                    <h3 style={{ marginBottom: '0.5rem', color: '#fcd34d' }}>
-                        Detected Contradictions ({contradictions.length})
-                    </h3>
-                    <div style={{ display: 'grid', gap: '0.75rem' }}>
-                        {contradictions.map((c, idx) => (
-                            <article
-                                key={idx}
-                                className="principle-card"
-                                style={{ margin: 0, borderColor: '#78551a' }}
-                            >
-                                <p style={{ margin: 0 }}>{c.explanation}</p>
-                            </article>
-                        ))}
+            {activeTab === 'ALL' && (
+                <>
+                    <div style={{ marginBottom: '1.25rem' }}>
+                        <h3 className="report-heading">Summary</h3>
+                        <p className="report-body">{report.summary}</p>
                     </div>
-                </div>
+
+                    {report.explanation && (
+                        <div style={{ marginBottom: '1.25rem' }}>
+                            <h3 className="report-heading">Explanation</h3>
+                            <p className="report-body">{report.explanation}</p>
+                        </div>
+                    )}
+
+                    {contradictions.length > 0 && (
+                        <div style={{ marginTop: '1.4rem' }}>
+                            <h3 className="report-heading warn">
+                                Detected Contradictions ({contradictions.length})
+                            </h3>
+                            <div style={{ display: 'grid', gap: '0.75rem' }}>
+                                {contradictions.map((c, idx) => (
+                                    <article
+                                        key={idx}
+                                        className="principle-card report-contradiction-card"
+                                    >
+                                        <p>{c.explanation}</p>
+                                    </article>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    <EvidenceGroup
+                        title="Supporting Evidence"
+                        items={report.supportingEvidence}
+                        emptyText="No retrieved passages directly supported this claim."
+                    />
+
+                    <EvidenceGroup
+                        title="Contradicting Evidence"
+                        items={report.contradictingEvidence}
+                        emptyText="No retrieved passages directly contradicted this claim."
+                    />
+
+                    {report.neutralEvidence.length > 0 && (
+                        <EvidenceGroup
+                            title="Neutral / Contextual Evidence"
+                            items={report.neutralEvidence}
+                            emptyText=""
+                        />
+                    )}
+
+                    <div style={{ marginTop: '1.5rem' }}>
+                        <h3 className="report-heading">Uncertainty &amp; Missing Information</h3>
+                        <p className="report-body">{report.uncertaintyAndMissingInfo}</p>
+                    </div>
+                </>
             )}
 
-            <EvidenceGroup
-                title="Supporting Evidence"
-                items={report.supportingEvidence}
-                emptyText="No retrieved passages directly supported this claim."
-            />
-
-            <EvidenceGroup
-                title="Contradicting Evidence"
-                items={report.contradictingEvidence}
-                emptyText="No retrieved passages directly contradicted this claim."
-            />
-
-            {report.neutralEvidence.length > 0 && (
+            {activeTab === 'SUPPORTING' && (
                 <EvidenceGroup
-                    title="Neutral / Contextual Evidence"
-                    items={report.neutralEvidence}
-                    emptyText=""
+                    title="Supporting Evidence"
+                    items={report.supportingEvidence}
+                    emptyText="No retrieved passages directly supported this claim."
                 />
             )}
 
-            <div style={{ marginTop: '1.25rem' }}>
-                <h3>Uncertainty &amp; Missing Information</h3>
-                <p>{report.uncertaintyAndMissingInfo}</p>
-            </div>
-
-            <div style={{ marginTop: '1.25rem' }}>
-                <h3>Retrieved Sources ({report.sources.length})</h3>
-                {report.sources.length === 0 ? (
-                    <p style={{ opacity: 0.75 }}>No external sources were retrieved.</p>
-                ) : (
-                    <ul style={{ paddingLeft: '1.25rem', display: 'grid', gap: '0.4rem' }}>
-                        {report.sources.map((src) => (
-                            <li key={src.sourceId}>
-                                {src.url.startsWith('http') ? (
-                                    <a
-                                        href={src.url}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        style={{ color: '#93c5fd' }}
+            {activeTab === 'CONTRADICTING' && (
+                <>
+                    {contradictions.length > 0 && (
+                        <div style={{ marginTop: '1rem' }}>
+                            <h3 className="report-heading warn">
+                                Detected Contradictions ({contradictions.length})
+                            </h3>
+                            <div style={{ display: 'grid', gap: '0.75rem' }}>
+                                {contradictions.map((c, idx) => (
+                                    <article
+                                        key={idx}
+                                        className="principle-card report-contradiction-card"
                                     >
-                                        {src.title}
-                                    </a>
-                                ) : (
-                                    <strong>{src.title}</strong>
-                                )}{' '}
-                                <span style={{ opacity: 0.75 }}>
-                  — {src.publisher} ({src.provider})
-                </span>
-                            </li>
-                        ))}
-                    </ul>
-                )}
-            </div>
+                                        <p>{c.explanation}</p>
+                                    </article>
+                                ))}
+                            </div>
+                        </div>
+                    )}
 
-            {report.queries.length > 0 && (
-                <div style={{ marginTop: '1rem', fontSize: '0.85rem', opacity: 0.8 }}>
-                    <strong>Search queries used:</strong> {report.queries.join(' · ')}
+                    <EvidenceGroup
+                        title="Contradicting Evidence"
+                        items={report.contradictingEvidence}
+                        emptyText="No retrieved passages directly contradicted this claim."
+                    />
+                </>
+            )}
+
+            {(activeTab === 'ALL' || activeTab === 'SOURCES') && (
+                <div style={{ marginTop: '1.5rem' }}>
+                    <h3 className="report-heading">Retrieved Sources ({report.sources.length})</h3>
+                    {report.sources.length === 0 ? (
+                        <p className="report-muted">No external sources were retrieved.</p>
+                    ) : (
+                        <ul style={{ paddingLeft: '1.25rem', display: 'grid', gap: '0.45rem', margin: 0 }}>
+                            {report.sources.map((src) => (
+                                <li key={src.sourceId} className="report-body">
+                                    {src.url.startsWith('http') ? (
+                                        <a
+                                            href={src.url}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="report-link"
+                                        >
+                                            {src.title}
+                                        </a>
+                                    ) : (
+                                        <strong>{src.title}</strong>
+                                    )}{' '}
+                                    <span className="report-muted">
+                    — {src.publisher} ({src.provider})
+                  </span>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+
+                    {report.queries.length > 0 && (
+                        <div className="report-queries">
+                            <strong>Search queries used:</strong> {report.queries.join(' · ')}
+                        </div>
+                    )}
                 </div>
             )}
         </section>
