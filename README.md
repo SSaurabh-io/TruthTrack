@@ -1,146 +1,33 @@
-# TruthTrack — Milestone 1 Foundation
+# TruthTrack
 
-**Investigate. Correlate. Verify.**
+**Evidence-first AI claim verification platform.** Every verdict (`SUPPORTED`, `PARTIALLY_SUPPORTED`, `CONTRADICTED`, `MIXED_EVIDENCE`, `INSUFFICIENT_EVIDENCE`) is grounded in retrieved external sources or uploaded PDF documents with verbatim quote verification, contradiction detection, and explicit uncertainty.
 
-This repository is the first implementation milestone: a modular Spring Boot backend, React + TypeScript frontend, isolated PostgreSQL 16 database, and local Ollama configuration.
+## Key Capabilities
 
-It is a foundation, not the completed TruthTrack research platform. Research providers, authentication, evidence extraction, claim analysis, medical workflows, citation validation, reports, and monitoring are later milestones.
+- **Parallel Multi-Source Retrieval:** Queries **Tavily Web Search**, **Wikipedia**, **Europe PMC (PubMed/MEDLINE)**, **Crossref**, and **ClinicalTrials.gov v2** concurrently using `CompletableFuture`, with category-aware routing and credibility pre-ranking.
+- **Hybrid LLM Router:** Uses **Gemini 2.5 Flash** (structured JSON output) when `GEMINI_API_KEY` is configured, with automatic fallback to local **Ollama (`qwen3:4b`)** for zero-cost offline resilience.
+- **Anti-Hallucination Grounding:** Scores each retrieved passage in isolation, deterministically verifies every extracted quote as a verbatim substring in Java, detects cross-source contradictions, and enforces medical safety notices on health claims.
+- **Hybrid PDF & Scanned OCR Verification:** Supports PDF uploads up to **100 pages / 25 MB** using **Apache PDFBox** for instant text extraction with automatic **300 DPI grayscale Tesseract LSTM OCR** fallback on scanned/image-only pages and exact `Page N` citations.
+- **Production Auth & Persistence:** Spring Security session authentication, **Sign in with Google (OAuth2)**, BCrypt-hashed 6-digit **Gmail SMTP OTP** email verification and password reset, and a **Flyway**-versioned **PostgreSQL** schema (`JSONB` analyses, deduplicated sources, per-user isolation).
+- **Editorial Research UI:** React + TypeScript workspace with live 4-stage verification progress, instant claim search/filtering, proportional Evidence Balance Bar, interactive report tabs, 1-click **Copy Summary** / **Export Markdown**, and time-aware **Day / Night** theming.
 
-## Requirements
+## Tech Stack
 
-- Java 21
-- Maven 3.9+
-- Node.js 20+ (Node 26 is acceptable for this Vite setup)
-- npm
-- Docker Desktop + Docker Compose
-- Ollama with `qwen3:4b` (already installed in the development environment)
+| Layer | Technologies |
+| --- | --- |
+| **Backend** | Java 21, Spring Boot, Spring Security, OAuth2 Client, Spring Mail, Flyway, PostgreSQL 16 |
+| **AI & Retrieval** | Gemini 2.5 Flash API, Ollama (`qwen3:4b`), Tavily API, Wikipedia API, Europe PMC, Crossref, ClinicalTrials.gov |
+| **Document / OCR** | Apache PDFBox 3.0.3, Tesseract 5.5 LSTM OCR (300 DPI grayscale) |
+| **Frontend** | React, TypeScript, Vite |
 
-## Important isolation choices
+## Local Setup
 
-- TruthTrack backend: `http://localhost:8081`
-- TruthTrack frontend: `http://localhost:5174`
-- TruthTrack PostgreSQL: host port `5433`, container port `5432`
-- Existing Ollama: `http://localhost:11434`
-- ResumeLens ports and database are not modified.
+### Prerequisites
+- Java 21 & Maven
+- Node.js 20+
+- Docker (for PostgreSQL)
+- Optional: [Ollama](https://ollama.com) (`ollama pull qwen3:4b`) and Tesseract (`brew install tesseract`)
 
-The Compose file creates a separate PostgreSQL 16 container. It does not attach to, rename, or modify the ResumeLens container.
-
-## 1. Configure local environment
-
-From this directory:
-
+### 1. Start PostgreSQL
 ```bash
-cp .env.example .env
-```
-
-The example password is for local development only. Change it before using this setup beyond your own machine. Do not commit `.env`.
-
-## 2. Start the isolated database
-
-```bash
-docker compose up -d postgres
-docker compose ps
-docker compose logs postgres
-```
-
-Wait until the database reports healthy.
-
-## 3. Run the backend
-
-In Terminal window 1 (from the TruthTrack project root):
-
-```bash
-set -a
-source .env
-set +a
-cd backend
-mvn spring-boot:run
-```
-
-This exports the local `.env` values to the backend process. If you keep the example values unchanged, the defaults in `application.yml` also match.
-
-Backend health check:
-
-```bash
-curl -i http://localhost:8081/api/v1/health
-```
-
-Expected response body:
-
-```json
-{"status":"UP","application":"TruthTrack API","version":"0.1.0"}
-```
-
-## 4. Run the frontend
-
-In Terminal window 2:
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Open `http://localhost:5174`.
-
-The frontend checks the backend health endpoint. If the backend is not running, the UI reports that clearly.
-
-## 5. Verify Ollama
-
-```bash
-curl http://localhost:11434/api/tags
-ollama run qwen3:4b "Reply with exactly: TRUTHTRACK MODEL TEST OK"
-```
-
-The backend's Ollama URL and model name are configured through environment variables. This milestone verifies configuration only; the application does not yet call the model for research or analysis.
-
-## 6. Run tests
-
-Backend:
-
-```bash
-cd backend
-mvn test
-```
-
-Frontend:
-
-```bash
-cd frontend
-npm install
-npm test
-```
-
-## Configuration
-
-Backend configuration is in `backend/src/main/resources/application.yml`.
-Database schema is managed by Flyway in `backend/src/main/resources/db/migration/`.
-Frontend configuration is in `frontend/.env.example`.
-
-## Stop the TruthTrack database
-
-```bash
-docker compose down
-```
-
-This stops only the TruthTrack PostgreSQL container. It does not remove its data volume. To intentionally delete the TruthTrack database volume, use `docker compose down -v` — this is destructive and should not be used casually.
-
-## Current scope and next milestone
-
-Milestone 1 provides:
-- Project structure and local configuration
-- Spring Boot startup and health endpoint
-- React + TypeScript + Vite startup
-- Isolated PostgreSQL 16 service
-- Flyway baseline migration
-- Ollama endpoint/model configuration
-- Basic backend and frontend tests
-
-Milestone 2 will add the core domain model, persistence repositories, API error conventions, and architecture boundaries. Authentication and user data isolation are implemented in a later dedicated milestone before private investigation data is exposed.
-
-## Security notes
-
-- Never commit `.env` or API keys.
-- Do not expose PostgreSQL or Ollama publicly.
-- The example database password is not production-safe.
-- No authentication is implemented in this milestone. Do not deploy this foundation as a public multi-user service.
+docker compose up -d
