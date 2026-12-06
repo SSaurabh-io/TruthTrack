@@ -18,7 +18,15 @@ public class CorsConfig {
     CorsConfigurationSource corsConfigurationSource(
             @Value("${app.cors.allowed-origin:http://localhost:5174}") String allowedOrigin) {
         Set<String> origins = new LinkedHashSet<>();
-        origins.add(allowedOrigin);
+        if (allowedOrigin != null) {
+            for (String raw : allowedOrigin.split(",")) {
+                String cleaned = raw.trim().replaceAll("/+$", "");
+                if (!cleaned.isEmpty()) {
+                    origins.add(cleaned);
+                }
+            }
+        }
+        origins.add("https://truth-track.vercel.app");
         origins.add("http://localhost:5174");
         origins.add("http://127.0.0.1:5174");
 
