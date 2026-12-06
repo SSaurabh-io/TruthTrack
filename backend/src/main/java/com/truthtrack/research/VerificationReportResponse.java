@@ -14,6 +14,7 @@ public record VerificationReportResponse(
         String summary,
         String explanation,
         String uncertaintyAndMissingInfo,
+        String medicalDisclaimer,
         String model,
         OffsetDateTime generatedAt,
         List<String> queries,

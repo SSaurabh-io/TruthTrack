@@ -32,7 +32,7 @@ public class EuropePmcClient {
         }
 
         int pageSize = Math.max(1, Math.min(limit, 5));
-        String fullQuery = query.trim() + " AND HAS_ABSTRACT:Y";
+        String fullQuery = query.trim() + " AND HAS_ABSTRACT:Y AND SRC:MED";
 
         JsonNode root = restClient.get()
                 .uri(uriBuilder -> uriBuilder

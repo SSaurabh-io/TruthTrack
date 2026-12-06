@@ -1,7 +1,7 @@
-
 package com.truthtrack.common.config;
 
 import com.truthtrack.identity.service.CustomUserDetailsService;
+import com.truthtrack.identity.service.GoogleOAuth2SuccessHandler;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
@@ -9,7 +9,6 @@ import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.Customizer;
-import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -47,7 +46,8 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
-            AuthenticationProvider authenticationProvider)
+            AuthenticationProvider authenticationProvider,
+            GoogleOAuth2SuccessHandler googleOAuth2SuccessHandler)
             throws Exception {
         CsrfTokenRequestAttributeHandler csrfTokenRequestHandler =
                 new CsrfTokenRequestAttributeHandler();
@@ -70,10 +70,17 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/api/v1/auth/register",
                                 "/api/v1/auth/login",
+                                "/api/v1/auth/verify-email",
+                                "/api/v1/auth/resend-verification",
+                                "/api/v1/auth/forgot-password",
+                                "/api/v1/auth/reset-password",
                                 "/api/v1/auth/csrf",
                                 "/api/v1/health",
                                 "/actuator/health",
-                                "/actuator/info"
+                                "/actuator/info",
+                                "/oauth2/**",
+                                "/login/oauth2/**",
+                                "/error"
                         ).permitAll()
 
                         .requestMatchers(
@@ -82,6 +89,10 @@ public class SecurityConfig {
                         ).permitAll()
 
                         .anyRequest().authenticated()
+                )
+
+                .oauth2Login(oauth2 -> oauth2
+                        .successHandler(googleOAuth2SuccessHandler)
                 )
 
                 .sessionManagement(session -> session

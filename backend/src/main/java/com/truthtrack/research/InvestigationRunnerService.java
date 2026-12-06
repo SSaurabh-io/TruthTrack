@@ -2,7 +2,7 @@ package com.truthtrack.research;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.truthtrack.ai.OllamaClient;
+import com.truthtrack.ai.LlmRouterService;
 import com.truthtrack.identity.entity.User;
 import com.truthtrack.investigation.entity.Investigation;
 import com.truthtrack.investigation.enums.InvestigationCategory;
@@ -22,6 +22,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -30,7 +31,11 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class InvestigationRunnerService {
 
-    private static final String PROMPT_VERSION = "phase3-grounded-v1";
+    private static final String PROMPT_VERSION = "phase4-gemini-web-v1";
+    private static final String MEDICAL_DISCLAIMER =
+            "Medical Research Notice: This report summarizes retrieved research literature and trial registrations for informational verification only. "
+                    + "It is not medical advice, diagnosis, or treatment guidance. Clinical trial registration does not prove efficacy, and individual study findings may differ from established medical consensus.";
+
     private static final Set<String> ALLOWED_VERDICTS = Set.of(
             "SUPPORTED",
             "PARTIALLY_SUPPORTED",
@@ -46,25 +51,34 @@ public class InvestigationRunnerService {
     );
 
     private final InvestigationRepository investigationRepository;
-    private final OllamaClient ollamaClient;
+    private final LlmRouterService llmRouterService;
     private final WikipediaSearchClient wikipediaSearchClient;
+    private final TavilyWebSearchClient tavilyWebSearchClient;
     private final EuropePmcClient europePmcClient;
+    private final CrossrefClient crossrefClient;
+    private final ClinicalTrialsClient clinicalTrialsClient;
     private final PdfExtractionService pdfExtractionService;
     private final EvidencePersistenceRepository evidenceRepository;
     private final ObjectMapper objectMapper;
 
     public InvestigationRunnerService(
             InvestigationRepository investigationRepository,
-            OllamaClient ollamaClient,
+            LlmRouterService llmRouterService,
             WikipediaSearchClient wikipediaSearchClient,
+            TavilyWebSearchClient tavilyWebSearchClient,
             EuropePmcClient europePmcClient,
+            CrossrefClient crossrefClient,
+            ClinicalTrialsClient clinicalTrialsClient,
             PdfExtractionService pdfExtractionService,
             EvidencePersistenceRepository evidenceRepository,
             ObjectMapper objectMapper) {
         this.investigationRepository = investigationRepository;
-        this.ollamaClient = ollamaClient;
+        this.llmRouterService = llmRouterService;
         this.wikipediaSearchClient = wikipediaSearchClient;
+        this.tavilyWebSearchClient = tavilyWebSearchClient;
         this.europePmcClient = europePmcClient;
+        this.crossrefClient = crossrefClient;
+        this.clinicalTrialsClient = clinicalTrialsClient;
         this.pdfExtractionService = pdfExtractionService;
         this.evidenceRepository = evidenceRepository;
         this.objectMapper = objectMapper;
@@ -81,35 +95,52 @@ public class InvestigationRunnerService {
             updateStatus(investigation, InvestigationStatus.SEARCHING);
             int perQueryLimit = switch (investigation.getResearchDepth()) {
                 case QUICK -> 2;
-                case STANDARD -> 2;
-                case DEEP -> 3;
+                case STANDARD -> 3;
+                case DEEP -> 4;
             };
 
-            boolean scientificFocus = investigation.getCategory() == InvestigationCategory.MEDICAL
-                    || investigation.getCategory() == InvestigationCategory.SCIENCE;
+            InvestigationCategory category = investigation.getCategory();
+            boolean medicalFocus = category == InvestigationCategory.MEDICAL;
+            boolean scienceFocus = medicalFocus || category == InvestigationCategory.SCIENCE;
+            boolean deepGeneral = !scienceFocus && investigation.getResearchDepth() == ResearchDepth.DEEP;
 
-            Map<String, RetrievedSource> uniqueSources = new LinkedHashMap<>();
+            List<CompletableFuture<ProviderResult>> futures = new ArrayList<>();
 
             for (int i = 0; i < plan.queries().size(); i++) {
-                String query = plan.queries().get(i);
+                final String query = plan.queries().get(i);
 
-                if (scientificFocus || (i == 0 && investigation.getResearchDepth() != ResearchDepth.QUICK)) {
-                    searchProviderSafely(
-                            investigationId,
-                            "EUROPE_PMC",
-                            query,
-                            () -> europePmcClient.search(query, perQueryLimit),
-                            uniqueSources
-                    );
+                if (tavilyWebSearchClient.isConfigured()) {
+                    futures.add(runProviderAsync("TAVILY_WEB", query, () -> tavilyWebSearchClient.search(query, perQueryLimit)));
                 }
 
-                searchProviderSafely(
+                futures.add(runProviderAsync("WIKIPEDIA", query, () -> wikipediaSearchClient.search(query, perQueryLimit)));
+
+                if (scienceFocus) {
+                    futures.add(runProviderAsync("EUROPE_PMC", query, () -> europePmcClient.search(query, perQueryLimit)));
+                }
+
+                if (medicalFocus && i == 0) {
+                    futures.add(runProviderAsync("CLINICAL_TRIALS", query, () -> clinicalTrialsClient.search(query, perQueryLimit)));
+                }
+
+                if ((!medicalFocus && scienceFocus) || (deepGeneral && i == 0)) {
+                    futures.add(runProviderAsync("CROSSREF", query, () -> crossrefClient.search(query, perQueryLimit)));
+                }
+            }
+
+            Map<String, RetrievedSource> uniqueSources = new LinkedHashMap<>();
+            for (CompletableFuture<ProviderResult> future : futures) {
+                ProviderResult result = future.join();
+                evidenceRepository.saveResearchQuery(
                         investigationId,
-                        "WIKIPEDIA",
-                        query,
-                        () -> wikipediaSearchClient.search(query, perQueryLimit),
-                        uniqueSources
+                        result.provider(),
+                        result.query(),
+                        result.status(),
+                        result.sources().size()
                 );
+                for (RetrievedSource src : result.sources()) {
+                    uniqueSources.putIfAbsent(src.canonicalUrl(), src);
+                }
             }
 
             updateStatus(investigation, InvestigationStatus.EXTRACTING);
@@ -119,9 +150,13 @@ public class InvestigationRunnerService {
             for (RetrievedSource source : uniqueSources.values()) {
                 long sourceId = evidenceRepository.upsertSource(source);
                 String hash = sha256(source.extractText());
-                String method = "EUROPE_PMC".equals(source.provider())
-                        ? "EUROPE_PMC_ABSTRACT"
-                        : "WIKIPEDIA_API_EXTRACT";
+                String method = switch (source.provider()) {
+                    case "TAVILY_WEB" -> "TAVILY_WEB_EXTRACT";
+                    case "EUROPE_PMC" -> "EUROPE_PMC_ABSTRACT";
+                    case "CROSSREF" -> "CROSSREF_ABSTRACT";
+                    case "CLINICAL_TRIALS" -> "CLINICAL_TRIALS_V2";
+                    default -> "WIKIPEDIA_API_EXTRACT";
+                };
                 long versionId = evidenceRepository.upsertSourceVersion(sourceId, hash, method);
 
                 savedSources.add(new VerificationReportResponse.SourceSummary(
@@ -166,13 +201,14 @@ public class InvestigationRunnerService {
             updateStatus(investigation, InvestigationStatus.ANALYZING);
             int maxPassagesToScore = switch (investigation.getResearchDepth()) {
                 case QUICK -> 4;
-                case STANDARD -> 6;
+                case STANDARD -> 5;
                 case DEEP -> 8;
             };
 
-            List<StoredPassage> candidatePassages = storedPassages.subList(
+            List<StoredPassage> rankedPassages = rankPassagesByRelevance(plan.claim(), storedPassages, scienceFocus);
+            List<StoredPassage> candidatePassages = rankedPassages.subList(
                     0,
-                    Math.min(storedPassages.size(), maxPassagesToScore)
+                    Math.min(rankedPassages.size(), maxPassagesToScore)
             );
 
             return evaluateAndSynthesize(
@@ -252,14 +288,16 @@ public class InvestigationRunnerService {
 
             updateStatus(investigation, InvestigationStatus.ANALYZING);
             int maxPassagesToScore = switch (investigation.getResearchDepth()) {
-                case QUICK -> 6;
-                case STANDARD -> 8;
-                case DEEP -> 12;
+                case QUICK -> 4;
+                case STANDARD -> 6;
+                case DEEP -> 10;
             };
 
-            List<StoredPassage> candidatePassages = storedPassages.subList(
+            List<StoredPassage> rankedPassages =
+                    rankPassagesByRelevance(investigation.getQuestion(), storedPassages, false);
+            List<StoredPassage> candidatePassages = rankedPassages.subList(
                     0,
-                    Math.min(storedPassages.size(), maxPassagesToScore)
+                    Math.min(rankedPassages.size(), maxPassagesToScore)
             );
 
             return evaluateAndSynthesize(
@@ -290,33 +328,18 @@ public class InvestigationRunnerService {
                 });
     }
 
-    private void searchProviderSafely(
-            long investigationId,
+    private CompletableFuture<ProviderResult> runProviderAsync(
             String provider,
             String query,
-            ProviderSearchCall call,
-            Map<String, RetrievedSource> uniqueSources) {
-        try {
-            List<RetrievedSource> found = call.execute();
-            evidenceRepository.saveResearchQuery(
-                    investigationId,
-                    provider,
-                    query,
-                    "COMPLETED",
-                    found.size()
-            );
-            for (RetrievedSource src : found) {
-                uniqueSources.putIfAbsent(src.canonicalUrl(), src);
+            ProviderSearchCall call) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                List<RetrievedSource> found = call.execute();
+                return new ProviderResult(provider, query, "COMPLETED", found);
+            } catch (Exception ex) {
+                return new ProviderResult(provider, query, "FAILED", List.of());
             }
-        } catch (Exception ex) {
-            evidenceRepository.saveResearchQuery(
-                    investigationId,
-                    provider,
-                    query,
-                    "FAILED",
-                    0
-            );
-        }
+        });
     }
 
     private VerificationReportResponse evaluateAndSynthesize(
@@ -326,12 +349,13 @@ public class InvestigationRunnerService {
             List<StoredPassage> candidatePassages,
             List<VerificationReportResponse.SourceSummary> savedSources) {
 
+        boolean medicalMode = investigation.getCategory() == InvestigationCategory.MEDICAL;
         List<ScoredEvidence> supporting = new ArrayList<>();
         List<ScoredEvidence> contradicting = new ArrayList<>();
         List<ScoredEvidence> neutral = new ArrayList<>();
 
         for (StoredPassage passage : candidatePassages) {
-            PassageEvaluation eval = evaluateSinglePassageIsolated(plan.claim(), passage);
+            PassageEvaluation eval = evaluateSinglePassageIsolated(plan.claim(), passage, medicalMode);
 
             String finalStance = eval.stance();
             String finalReasoning = eval.reasoning();
@@ -408,7 +432,8 @@ public class InvestigationRunnerService {
                 plan.claim(),
                 supportingCitations,
                 contradictingCitations,
-                neutralCitations
+                neutralCitations,
+                medicalMode
         );
 
         return finalizeAndSaveReport(
@@ -426,27 +451,34 @@ public class InvestigationRunnerService {
         );
     }
 
-    private PassageEvaluation evaluateSinglePassageIsolated(String claim, StoredPassage passage) {
+    private PassageEvaluation evaluateSinglePassageIsolated(
+            String claim,
+            StoredPassage passage,
+            boolean medicalMode) {
+        String medicalRules = medicalMode
+                ? "\nMedical rules: Do NOT treat a clinical trial registration (especially with Results Posted: No) as proof of efficacy; mark mere trial registrations as NEUTRAL. Do not give diagnoses or treatment instructions."
+                : "";
+
         String systemPrompt = """
-                You are an impartial evidence evaluator.
-                Judge ONLY whether THIS SINGLE PASSAGE directly supports or contradicts the claim.
-                Do NOT use outside knowledge or assume facts not explicitly written in the passage.
-                If the passage does not explicitly state facts proving or disproving the claim, mark it NEUTRAL or IRRELEVANT.
+                You are an impartial, precise evidence evaluator.
+                Judge ONLY whether THIS SINGLE PASSAGE supports or contradicts the claim based on meaning (recognize equivalent wording, e.g., 'used to treat fever' supports 'helps in fever').
+                Do NOT use outside knowledge not present in the passage.
+                If the passage truly does not address the claim, mark it NEUTRAL or IRRELEVANT.
                 Return ONLY valid JSON:
                 {
                   "stance": "SUPPORTS | CONTRADICTS | NEUTRAL | IRRELEVANT",
                   "relevance": 0.0 to 1.0,
-                  "quote": "exact verbatim substring copied word-for-word from the passage (empty string if NEUTRAL or IRRELEVANT)",
+                  "quote": "exact verbatim substring copied word-for-word from THIS passage (empty string if NEUTRAL or IRRELEVANT)",
                   "reasoning": "1 concise sentence grounded ONLY in this passage"
                 }
-                """;
+                """ + medicalRules;
 
         String userPrompt = "Claim: " + claim
                 + "\n\nSource: " + passage.sourceTitle()
                 + "\nPassage:\n" + passage.passageText();
 
         try {
-            String raw = ollamaClient.chatJson(systemPrompt, userPrompt);
+            String raw = llmRouterService.chatJson(systemPrompt, userPrompt);
             JsonNode node = objectMapper.readTree(raw);
 
             String stance = node.path("stance").asText("NEUTRAL").trim().toUpperCase(Locale.ROOT);
@@ -470,7 +502,7 @@ public class InvestigationRunnerService {
             return false;
         }
         String normalizedQuote = normalizeForMatch(quote);
-        if (normalizedQuote.length() < 15) {
+        if (normalizedQuote.length() < 10) {
             return false;
         }
         String normalizedPassage = normalizeForMatch(passageText);
@@ -527,7 +559,8 @@ public class InvestigationRunnerService {
             String claim,
             List<VerificationReportResponse.EvidenceCitation> supporting,
             List<VerificationReportResponse.EvidenceCitation> contradicting,
-            List<VerificationReportResponse.EvidenceCitation> neutral) {
+            List<VerificationReportResponse.EvidenceCitation> neutral,
+            boolean medicalMode) {
 
         StringBuilder digest = new StringBuilder();
         digest.append("Supporting passages (").append(supporting.size()).append("):\n");
@@ -542,21 +575,25 @@ public class InvestigationRunnerService {
         }
         digest.append("\nNeutral passages: ").append(neutral.size()).append("\n");
 
+        String medicalRules = medicalMode
+                ? "\nMedical rules: Distinguish individual study findings from established medical consensus. Never give diagnoses or treatment instructions."
+                : "";
+
         String systemPrompt = """
                 You are the final verification report writer for TruthTrack.
-                Write a balanced verdict using ONLY the verified evidence listed below.
+                Write a clear, direct verdict using ONLY the verified evidence listed below.
                 If there is both supporting and contradicting evidence, prefer MIXED_EVIDENCE or PARTIALLY_SUPPORTED.
                 Return ONLY valid JSON:
                 {
                   "verdict": "SUPPORTED | PARTIALLY_SUPPORTED | CONTRADICTED | MIXED_EVIDENCE | INSUFFICIENT_EVIDENCE",
-                  "summary": "2-3 clear sentences summarizing the findings",
+                  "summary": "2-3 clear sentences directly answering the question/claim",
                   "explanation": "Clear explanation referencing the specific sources",
                   "uncertainty": "Explicitly note source limitations, missing studies, or uncertainty"
                 }
-                """;
+                """ + medicalRules;
 
         try {
-            String raw = ollamaClient.chatJson(systemPrompt, "Claim: " + claim + "\n\n" + digest);
+            String raw = llmRouterService.chatJson(systemPrompt, "Claim: " + claim + "\n\n" + digest);
             JsonNode root = objectMapper.readTree(raw);
 
             String verdict = root.path("verdict").asText("INSUFFICIENT_EVIDENCE").trim().toUpperCase(Locale.ROOT);
@@ -567,7 +604,7 @@ public class InvestigationRunnerService {
             String summary = root.path("summary").asText("Evidence analysis completed.").trim();
             String explanation = root.path("explanation").asText("").trim();
             String uncertainty = root.path("uncertainty")
-                    .asText("Findings reflect only the retrieved sources and abstracts; full-text primary studies may add nuance.")
+                    .asText("Findings reflect only the retrieved sources; additional independent primary sources may add nuance.")
                     .trim();
 
             return new SynthesisResult(verdict, summary, explanation, uncertainty);
@@ -597,17 +634,17 @@ public class InvestigationRunnerService {
     }
 
     private QueryPlan generateQueryPlan(String question, ResearchDepth depth) {
-        int queryCount = depth == ResearchDepth.QUICK ? 2 : 3;
+        int queryCount = depth == ResearchDepth.DEEP ? 3 : 2;
         String systemPrompt = """
                 You are a research query planner for a fact-verification system.
                 Return ONLY valid JSON with keys:
                 - "claim": a concise factual statement or question to verify
-                - "queries": an array of 2 to 3 short search queries (3 to 6 words each)
+                - "queries": an array of 2 short, focused search queries (2 to 5 words each)
                 """;
-        String userPrompt = "Question/Claim: " + question + "\nGenerate " + queryCount + " search queries.";
+        String userPrompt = "Question/Claim: " + question + "\nGenerate " + queryCount + " focused search queries.";
 
         try {
-            String raw = ollamaClient.chatJson(systemPrompt, userPrompt);
+            String raw = llmRouterService.chatJson(systemPrompt, userPrompt);
             JsonNode root = objectMapper.readTree(raw);
             String claim = root.path("claim").asText(question).trim();
             if (claim.isBlank()) {
@@ -653,6 +690,11 @@ public class InvestigationRunnerService {
 
         updateStatus(investigation, InvestigationStatus.COMPLETED);
 
+        String activeModel = llmRouterService.getActiveModel();
+        String medicalDisclaimer = investigation.getCategory() == InvestigationCategory.MEDICAL
+                ? MEDICAL_DISCLAIMER
+                : null;
+
         VerificationReportResponse report = new VerificationReportResponse(
                 investigation.getId(),
                 investigation.getQuestion(),
@@ -661,7 +703,8 @@ public class InvestigationRunnerService {
                 summary,
                 explanation,
                 uncertainty,
-                ollamaClient.getModel(),
+                medicalDisclaimer,
+                activeModel,
                 OffsetDateTime.now(),
                 queries,
                 supporting,
@@ -675,7 +718,7 @@ public class InvestigationRunnerService {
             String resultJson = objectMapper.writeValueAsString(report);
             evidenceRepository.saveAnalysis(
                     investigation.getId(),
-                    ollamaClient.getModel(),
+                    activeModel,
                     PROMPT_VERSION,
                     verdict,
                     resultJson
@@ -700,6 +743,56 @@ public class InvestigationRunnerService {
     private void updateStatus(Investigation investigation, InvestigationStatus status) {
         investigation.setStatus(status);
         investigationRepository.save(investigation);
+    }
+
+    private List<StoredPassage> rankPassagesByRelevance(
+            String claim,
+            List<StoredPassage> passages,
+            boolean preferScientific) {
+        Set<String> stopWords = Set.of(
+                "the", "and", "for", "that", "this", "with", "from", "are", "was", "were",
+                "does", "did", "has", "have", "had", "not", "but", "into", "about", "what",
+                "how", "why", "when", "where", "which", "their", "there", "they", "them",
+                "good", "bad", "true", "false"
+        );
+        Set<String> claimTerms = new LinkedHashSet<>();
+        for (String token : claim.toLowerCase(Locale.ROOT).split("[^a-z0-9]+")) {
+            if (token.length() >= 3 && !stopWords.contains(token)) {
+                claimTerms.add(token);
+            }
+        }
+        if (claimTerms.isEmpty()) {
+            return passages;
+        }
+
+        List<StoredPassage> ranked = new ArrayList<>(passages);
+        ranked.sort((a, b) -> Integer.compare(
+                keywordOverlapScore(b, claimTerms, preferScientific),
+                keywordOverlapScore(a, claimTerms, preferScientific)
+        ));
+        return ranked;
+    }
+
+    private int keywordOverlapScore(
+            StoredPassage passage,
+            Set<String> claimTerms,
+            boolean preferScientific) {
+        String titleLower = passage.sourceTitle().toLowerCase(Locale.ROOT);
+        String bodyLower = passage.passageText().toLowerCase(Locale.ROOT);
+        int score = 0;
+        for (String term : claimTerms) {
+            if (titleLower.contains(term)) {
+                score += 3;
+            } else if (bodyLower.contains(term)) {
+                score += 1;
+            }
+        }
+        if (preferScientific && passage.sourceUrl().contains("europepmc.org")) {
+            score += 2;
+        } else if (passage.sourceUrl().contains("wikipedia.org")) {
+            score += 1;
+        }
+        return score;
     }
 
     private List<String> splitIntoPassages(String text, int maxPassages) {
@@ -738,6 +831,14 @@ public class InvestigationRunnerService {
     @FunctionalInterface
     private interface ProviderSearchCall {
         List<RetrievedSource> execute();
+    }
+
+    private record ProviderResult(
+            String provider,
+            String query,
+            String status,
+            List<RetrievedSource> sources
+    ) {
     }
 
     private record QueryPlan(String claim, List<String> queries) {
