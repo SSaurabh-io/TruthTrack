@@ -3,6 +3,14 @@
     {
       "source": "/api/:path*",
       "destination": "https://truthtrack-7138.onrender.com/api/:path*"
+    },
+    {
+      "source": "/oauth2/:path*",
+      "destination": "https://truthtrack-7138.onrender.com/oauth2/:path*"
+    },
+    {
+      "source": "/login/oauth2/:path*",
+      "destination": "https://truthtrack-7138.onrender.com/login/oauth2/:path*"
     }
   ]
 }
