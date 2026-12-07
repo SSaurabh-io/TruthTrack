@@ -84,13 +84,15 @@ export default function App() {
     document.documentElement.dataset.theme = theme
   }, [theme])
 
-  async function checkBackend() {
+  async function checkBackend(): Promise<boolean> {
     setChecking(true)
     try {
       const result = await fetchHealth()
       setHealth(result)
+      return true
     } catch {
       setHealth(null)
+      return false
     } finally {
       setChecking(false)
     }
@@ -230,6 +232,20 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    if (health) {
+      return
+    }
+    const retryTimer = window.setInterval(() => {
+      void checkBackend().then((online) => {
+        if (online) {
+          void restoreSession()
+        }
+      })
+    }, 6000)
+    return () => window.clearInterval(retryTimer)
+  }, [health])
+
+  useEffect(() => {
     if (runningId === null) {
       setRunningStep(0)
       return
@@ -347,7 +363,11 @@ export default function App() {
                   }`}
               >
                 <span />
-                {checking ? 'Connecting…' : health ? 'API online' : 'API offline'}
+                {health
+                    ? 'API online'
+                    : checking
+                        ? 'Connecting…'
+                        : 'Waking API…'}
               </div>
 
               <button
