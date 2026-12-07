@@ -4,7 +4,9 @@ package com.truthtrack.identity.service;
 import com.truthtrack.identity.entity.User;
 import com.truthtrack.identity.repository.UserRepository;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -25,7 +27,7 @@ public class UserService {
     public User registerUser(String name, String email, String rawPassword) {
 
         if (userRepository.existsByEmailIgnoreCase(email)) {
-            throw new IllegalArgumentException("Email is already registered");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Email is already registered. Please sign in or use Forgot password.");
         }
 
         String hashedPassword = passwordEncoder.encode(rawPassword);
