@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://truthtrack-api.onrender.com/api/:path*"
+      "destination": "https://truthtrack-7138.onrender.com/api/:path*"
     }
   ]
 }
