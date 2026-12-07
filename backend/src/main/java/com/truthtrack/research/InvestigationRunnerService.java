@@ -476,6 +476,7 @@ public class InvestigationRunnerService {
                 You are an impartial, precise evidence evaluator.
                 Judge ONLY whether THIS SINGLE PASSAGE supports or contradicts the claim based on meaning (recognize equivalent wording, e.g., 'used to treat fever' supports 'helps in fever').
                 Do NOT use outside knowledge not present in the passage.
+                    Mark CONTRADICTS ONLY if the passage explicitly states facts that make the claim false (such as a different winner, conflicting number, or direct negation). If a passage only states a narrower scope or partial fact (e.g., 'most populated state in India' when the claim says 'in the world') without disproving the claim, mark it NEUTRAL — NEVER CONTRADICTS.
                 If the passage truly does not address the claim, mark it NEUTRAL or IRRELEVANT.
                 Return ONLY valid JSON:
                 {
@@ -652,7 +653,7 @@ public class InvestigationRunnerService {
                 You are a research query planner for a fact-verification system.
                 Return ONLY valid JSON with keys:
                 - "claim": a concise factual statement or question to verify
-                - "queries": an array of 2 short, focused search queries (2 to 5 words each)
+                - "queries": an array of 2 short, focused search queries (3 to 7 words each) that preserve exact scope words like "world", "global", dates, or superlatives (e.g., "most populous subdivision in the world")
                 """;
         String userPrompt = "Question/Claim: " + question + "\nGenerate " + queryCount + " focused search queries.";
 
