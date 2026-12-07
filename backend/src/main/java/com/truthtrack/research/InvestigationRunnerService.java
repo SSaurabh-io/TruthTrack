@@ -354,8 +354,21 @@ public class InvestigationRunnerService {
         List<ScoredEvidence> contradicting = new ArrayList<>();
         List<ScoredEvidence> neutral = new ArrayList<>();
 
-        for (StoredPassage passage : candidatePassages) {
-            PassageEvaluation eval = evaluateSinglePassageIsolated(plan.claim(), passage, medicalMode);
+        List<PassageEvaluation> evaluations;
+        try (java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(3)) {
+            List<CompletableFuture<PassageEvaluation>> evalFutures = candidatePassages.stream()
+                    .map(passage -> CompletableFuture.supplyAsync(
+                            () -> evaluateSinglePassageIsolated(plan.claim(), passage, medicalMode),
+                            pool))
+                    .toList();
+            evaluations = evalFutures.stream()
+                    .map(CompletableFuture::join)
+                    .toList();
+        }
+
+        for (int i = 0; i < candidatePassages.size(); i++) {
+            StoredPassage passage = candidatePassages.get(i);
+            PassageEvaluation eval = evaluations.get(i);
 
             String finalStance = eval.stance();
             String finalReasoning = eval.reasoning();
