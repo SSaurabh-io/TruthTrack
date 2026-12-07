@@ -24,14 +24,18 @@ export default function AuthPanel({ onAuthenticated }: Props) {
     const [name, setName] = useState('')
     const [email, setEmail] = useState('')
     const [password, setPassword] = useState('')
+    const [showPassword, setShowPassword] = useState(false)
     const [otpCode, setOtpCode] = useState('')
     const [newPassword, setNewPassword] = useState('')
+    const [showNewPassword, setShowNewPassword] = useState(false)
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [notice, setNotice] = useState<string | null>(null)
 
     function switchMode(next: AuthMode) {
         setMode(next)
+        setShowPassword(false)
+        setShowNewPassword(false)
         setError(null)
         setNotice(null)
     }
@@ -49,6 +53,7 @@ export default function AuthPanel({ onAuthenticated }: Props) {
                     email: email.trim(),
                     password,
                 })
+                setShowPassword(false)
                 setMode('verify')
                 setNotice(
                     'Account created! Enter the 6-digit OTP sent to your email.',
@@ -71,6 +76,7 @@ export default function AuthPanel({ onAuthenticated }: Props) {
                 setOtpCode('')
                 setNewPassword('')
                 setPassword('')
+                setShowNewPassword(false)
                 setMode('login')
                 setNotice(res.message)
             } else {
@@ -80,6 +86,7 @@ export default function AuthPanel({ onAuthenticated }: Props) {
                 })
                 const currentUser = await getCurrentUser()
                 setPassword('')
+                setShowPassword(false)
                 await onAuthenticated(currentUser)
             }
         } catch (err) {
@@ -193,16 +200,26 @@ export default function AuthPanel({ onAuthenticated }: Props) {
                         <label className="question-label" htmlFor="password">
                             PASSWORD
                         </label>
-                        <input
-                            id="password"
-                            type="password"
-                            value={password}
-                            onChange={(event) => setPassword(event.target.value)}
-                            placeholder="Enter your password"
-                            required
-                            minLength={8}
-                            maxLength={72}
-                        />
+                        <div className="password-field">
+                            <input
+                                id="password"
+                                type={showPassword ? 'text' : 'password'}
+                                value={password}
+                                onChange={(event) => setPassword(event.target.value)}
+                                placeholder="Enter your password"
+                                required
+                                minLength={8}
+                                maxLength={72}
+                            />
+                            <button
+                                type="button"
+                                className="password-toggle"
+                                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                                onClick={() => setShowPassword((prev) => !prev)}
+                            >
+                                {showPassword ? 'Hide' : 'Show'}
+                            </button>
+                        </div>
                     </>
                 )}
 
@@ -230,27 +247,37 @@ export default function AuthPanel({ onAuthenticated }: Props) {
                         <label className="question-label" htmlFor="new-password">
                             NEW PASSWORD
                         </label>
-                        <input
-                            id="new-password"
-                            type="password"
-                            value={newPassword}
-                            onChange={(event) => setNewPassword(event.target.value)}
-                            placeholder="At least 8 characters"
-                            required
-                            minLength={8}
-                            maxLength={72}
-                        />
+                        <div className="password-field">
+                            <input
+                                id="new-password"
+                                type={showNewPassword ? 'text' : 'password'}
+                                value={newPassword}
+                                onChange={(event) => setNewPassword(event.target.value)}
+                                placeholder="At least 8 characters"
+                                required
+                                minLength={8}
+                                maxLength={72}
+                            />
+                            <button
+                                type="button"
+                                className="password-toggle"
+                                aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                                onClick={() => setShowNewPassword((prev) => !prev)}
+                            >
+                                {showNewPassword ? 'Hide' : 'Show'}
+                            </button>
+                        </div>
                     </>
                 )}
 
                 {notice && (
-                    <p role="status" style={{ color: '#6ee7b7' }}>
+                    <p role="status" className="alert-banner success">
                         {notice}
                     </p>
                 )}
 
                 {error && (
-                    <p role="alert" style={{ color: '#fda4af' }}>
+                    <p role="alert" className="alert-banner error">
                         {error}
                     </p>
                 )}
