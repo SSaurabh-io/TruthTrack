@@ -15,6 +15,20 @@ import org.springframework.web.client.RestClient;
 @Service
 public class TavilyWebSearchClient {
 
+    private static final List<String> EXCLUDED_DOMAINS = List.of(
+            "instagram.com",
+            "facebook.com",
+            "tiktok.com",
+            "x.com",
+            "twitter.com",
+            "pinterest.com",
+            "quora.com",
+            "reddit.com",
+            "studymoose.com",
+            "brainly.in",
+            "brainly.com"
+    );
+
     private final RestClient restClient;
     private final String apiKey;
 
@@ -46,7 +60,8 @@ public class TavilyWebSearchClient {
                 "query", query.trim(),
                 "search_depth", "basic",
                 "max_results", maxResults,
-                "include_raw_content", false
+                "include_raw_content", false,
+                "exclude_domains", EXCLUDED_DOMAINS
         );
 
         JsonNode root = restClient.post()
