@@ -8,6 +8,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
 
 @Service
@@ -59,31 +61,47 @@ public class GeminiClient {
                 )
         );
 
-        JsonNode root = restClient.post()
-                .uri("/v1beta/models/{model}:generateContent", model)
-                .header("x-goog-api-key", apiKey)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body)
-                .retrieve()
-                .body(JsonNode.class);
+        int maxAttempts = 3;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                JsonNode root = restClient.post()
+                        .uri("/v1beta/models/{model}:generateContent", model)
+                        .header("x-goog-api-key", apiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(body)
+                        .retrieve()
+                        .body(JsonNode.class);
 
-        if (root == null) {
-            throw new IllegalStateException("Gemini returned an empty response");
+                if (root == null) {
+                    throw new IllegalStateException("Gemini returned an empty response");
+                }
+
+                String text = root.path("candidates")
+                        .path(0)
+                        .path("content")
+                        .path("parts")
+                        .path(0)
+                        .path("text")
+                        .asText("")
+                        .trim();
+
+                if (text.isBlank()) {
+                    throw new IllegalStateException("Gemini returned no text content");
+                }
+
+                return text;
+            } catch (HttpServerErrorException | HttpClientErrorException.TooManyRequests ex) {
+                if (attempt == maxAttempts) {
+                    throw ex;
+                }
+                try {
+                    Thread.sleep(1500L * attempt);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw ex;
+                }
+            }
         }
-
-        String text = root.path("candidates")
-                .path(0)
-                .path("content")
-                .path("parts")
-                .path(0)
-                .path("text")
-                .asText("")
-                .trim();
-
-        if (text.isBlank()) {
-            throw new IllegalStateException("Gemini returned no text content");
-        }
-
-        return text;
+        throw new IllegalStateException("Gemini request failed after retries");
     }
 }

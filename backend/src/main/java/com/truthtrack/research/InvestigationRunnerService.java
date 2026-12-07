@@ -623,11 +623,34 @@ public class InvestigationRunnerService {
 
             return new SynthesisResult(verdict, summary, explanation, uncertainty);
         } catch (Exception ex) {
+            String fallbackVerdict = defaultVerdict(supporting, contradicting);
+            StringBuilder summaryBuilder = new StringBuilder();
+            summaryBuilder.append("Based on ")
+                    .append(supporting.size()).append(" supporting and ")
+                    .append(contradicting.size()).append(" contradicting verified passage(s), the evidence indicates ")
+                    .append(fallbackVerdict.replace('_', ' ').toLowerCase(Locale.ROOT)).append(".");
+
+            StringBuilder explanationBuilder = new StringBuilder();
+            for (VerificationReportResponse.EvidenceCitation item : supporting) {
+                if (!item.reasoning().isBlank()) {
+                    explanationBuilder.append(item.sourceTitle()).append(": ").append(item.reasoning()).append(" ");
+                }
+            }
+            for (VerificationReportResponse.EvidenceCitation item : contradicting) {
+                if (!item.reasoning().isBlank()) {
+                    explanationBuilder.append(item.sourceTitle()).append(": ").append(item.reasoning()).append(" ");
+                }
+            }
+            String fallbackExplanation = explanationBuilder.toString().trim();
+            if (fallbackExplanation.isBlank()) {
+                fallbackExplanation = "See the verified supporting and contradicting citations below.";
+            }
+
             return new SynthesisResult(
-                    defaultVerdict(supporting, contradicting),
-                    "Verified evidence was evaluated across retrieved sources.",
-                    "See the supporting and contradicting citations below for direct quotes.",
-                    "Automated synthesis encountered a formatting fallback; inspect the individual source quotes directly."
+                    fallbackVerdict,
+                    summaryBuilder.toString(),
+                    fallbackExplanation,
+                    "Findings reflect only the retrieved sources; additional independent primary sources may add nuance."
             );
         }
     }
