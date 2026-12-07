@@ -1,5 +1,7 @@
 # TruthTrack
 
+**Live Demo:** https://truth-track.vercel.app
+
 **Evidence-first AI claim verification platform.** Every verdict (`SUPPORTED`, `PARTIALLY_SUPPORTED`, `CONTRADICTED`, `MIXED_EVIDENCE`, `INSUFFICIENT_EVIDENCE`) is grounded in retrieved external sources or uploaded PDF documents with verbatim quote verification, contradiction detection, and explicit uncertainty.
 
 ## Key Capabilities
