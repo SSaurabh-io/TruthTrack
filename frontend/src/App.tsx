@@ -59,7 +59,6 @@ export default function App() {
   })
 
   const [health, setHealth] = useState<HealthResponse | null>(null)
-  const [checking, setChecking] = useState(true)
 
   const [user, setUser] = useState<User | null>(null)
 
@@ -85,7 +84,6 @@ export default function App() {
   }, [theme])
 
   async function checkBackend(): Promise<boolean> {
-    setChecking(true)
     try {
       const result = await fetchHealth()
       setHealth(result)
@@ -93,8 +91,6 @@ export default function App() {
     } catch {
       setHealth(null)
       return false
-    } finally {
-      setChecking(false)
     }
   }
 
@@ -357,20 +353,8 @@ export default function App() {
             </div>
 
             <div className="topbar-right">
-              <div
-                  className={`connection-indicator ${
-                      health ? 'connected' : 'disconnected'
-                  }`}
-              >
-                <span />
-                {health
-                    ? 'API online'
-                    : checking
-                        ? 'Connecting…'
-                        : 'Waking API…'}
-              </div>
 
-              <button
+<button
                   className="secondary-button"
                   type="button"
                   aria-label="Toggle color theme"
