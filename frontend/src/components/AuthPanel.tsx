@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import {
     forgotPassword,
     getCurrentUser,
-    login,
+    login, loginDemo,
     register,
     resendVerification,
     resetPassword,
@@ -101,7 +101,21 @@ export default function AuthPanel({ onAuthenticated }: Props) {
         }
     }
 
-    async function handleResend() {
+    async function handleDemoLogin() {
+    setLoading(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const demoUser = await loginDemo()
+      await onAuthenticated(demoUser)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to start demo session')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function handleResend() {
         if (!email.trim()) {
             setError('Enter your email address first.')
             return
@@ -297,6 +311,16 @@ export default function AuthPanel({ onAuthenticated }: Props) {
                             Continue with Google ↗
                         </a>
                     )}
+          {(mode === 'login' || mode === 'register') && (
+            <button
+              className="secondary-button"
+              type="button"
+              disabled={loading}
+              onClick={() => void handleDemoLogin()}
+            >
+              Try Live Demo
+            </button>
+          )}
 
                     {mode === 'verify' && (
                         <button
