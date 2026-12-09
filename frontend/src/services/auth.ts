@@ -85,3 +85,9 @@ export async function logout(): Promise<void> {
         method: 'POST',
     })
 }
+
+export async function loginDemo(): Promise<User> {
+  return apiRequest<User>('/api/v1/auth/demo', {
+    method: 'POST',
+  })
+}
