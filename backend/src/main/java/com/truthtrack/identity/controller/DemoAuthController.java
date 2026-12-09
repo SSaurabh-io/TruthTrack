@@ -65,7 +65,7 @@ public class DemoAuthController {
     public ResponseEntity<UserResponse> loginDemo(
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
-        User demoUser = userRepository.findByEmail(DEMO_EMAIL).orElseGet(() -> {
+        User demoUser = userRepository.findByEmailIgnoreCase(DEMO_EMAIL).orElseGet(() -> {
             User created = new User(
                     "Demo Reviewer",
                     DEMO_EMAIL,
