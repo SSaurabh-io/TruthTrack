@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -492,7 +493,10 @@ public class InvestigationRunnerService {
                 + "\nPassage:\n" + passage.passageText();
 
         try {
-            String raw = llmRouterService.chatJson(systemPrompt, userPrompt);
+            String temporalScorePrefix = "Today's date is " + LocalDate.now() + " (year " + LocalDate.now().getYear() + "). "
+                + "CRITICAL TEMPORAL RULE: For claims about 'latest', 'current', or recent releases/facts, check the date in the passage. "
+                + "An older article from a previous year (e.g. 2023 or 2024 announcing an older model as 'latest' back then) MUST be marked NEUTRAL (outdated), NEVER CONTRADICTS.\n\n";
+        String raw = llmRouterService.chatJson(temporalScorePrefix + systemPrompt, userPrompt);
             JsonNode node = objectMapper.readTree(raw);
 
             String stance = node.path("stance").asText("NEUTRAL").trim().toUpperCase(Locale.ROOT);
@@ -607,7 +611,10 @@ public class InvestigationRunnerService {
                 """ + medicalRules;
 
         try {
-            String raw = llmRouterService.chatJson(systemPrompt, "Claim: " + claim + "\n\n" + digest);
+            String temporalSynthPrefix = "Today's date is " + LocalDate.now() + " (year " + LocalDate.now().getYear() + "). "
+                + "CRITICAL RECENCY RULE: When sources span different years for a time-sensitive claim ('latest', 'current', 'newest'), "
+                + "always prioritize the most recently dated sources and disregard superseded announcements from earlier years.\n\n";
+        String raw = llmRouterService.chatJson(temporalSynthPrefix + systemPrompt, "Claim: " + claim + "\n\n" + digest);
             JsonNode root = objectMapper.readTree(raw);
 
             String verdict = root.path("verdict").asText("INSUFFICIENT_EVIDENCE").trim().toUpperCase(Locale.ROOT);
@@ -681,7 +688,10 @@ public class InvestigationRunnerService {
         String userPrompt = "Question/Claim: " + question + "\nGenerate " + queryCount + " focused search queries.";
 
         try {
-            String raw = llmRouterService.chatJson(systemPrompt, userPrompt);
+            String temporalPlanPrefix = "Today's date is " + LocalDate.now() + " (year " + LocalDate.now().getYear() + "). "
+                + "CRITICAL TEMPORAL RULE: For any time-sensitive claim ('latest', 'current', 'newest', product models, rankings, officeholders, or records), "
+                + "ALWAYS include the current year (" + LocalDate.now().getYear() + ") in at least 2 of your search queries so search returns up-to-date sources instead of outdated articles.\n\n";
+        String raw = llmRouterService.chatJson(temporalPlanPrefix + systemPrompt, userPrompt);
             JsonNode root = objectMapper.readTree(raw);
             String claim = root.path("claim").asText(question).trim();
             if (claim.isBlank()) {
