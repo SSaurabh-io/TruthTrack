@@ -138,7 +138,7 @@ export default function App() {
   }
 
   async function handleCreateInvestigation() {
-    if (!question.trim()) {
+    if (!question.trim() || submitting || runningId !== null) {
       return
     }
 
@@ -156,14 +156,41 @@ export default function App() {
 
       setInvestigations((current) => [created, ...current])
       setQuestion('')
-      setSuccessMessage(
-          `Saved investigation #${created.id}. Run live research or upload a PDF below.`,
-      )
+      setSubmitting(false)
+      await handleRunInvestigation(created.id)
     } catch (err) {
       setInvestigationError(
-          err instanceof Error ? err.message : 'Unable to create investigation',
+        err instanceof Error ? err.message : 'Unable to start investigation',
       )
-    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function handleCreateAndRunPdf(file: File | undefined) {
+    if (!file || !question.trim() || submitting || runningId !== null) {
+      return
+    }
+
+    setSubmitting(true)
+    setInvestigationError(null)
+    setSuccessMessage(null)
+
+    try {
+      const created = await createInvestigation({
+        title: question.trim().slice(0, 200),
+        question: question.trim(),
+        category,
+        researchDepth,
+      })
+
+      setInvestigations((current) => [created, ...current])
+      setQuestion('')
+      setSubmitting(false)
+      await handleRunWithPdf(created.id, file)
+    } catch (err) {
+      setInvestigationError(
+        err instanceof Error ? err.message : 'Unable to start PDF verification',
+      )
       setSubmitting(false)
     }
   }
@@ -177,10 +204,14 @@ export default function App() {
     try {
       const report = await runInvestigation(id)
       setActiveReport(report)
-      await loadInvestigations()
+      setInvestigations((current) =>
+        current.map((item) =>
+          item.id === id ? { ...item, status: 'COMPLETED' } : item,
+        ),
+      )
     } catch (err) {
       setReportError(
-          err instanceof Error ? err.message : 'Unable to run investigation',
+        err instanceof Error ? err.message : 'Unable to run investigation',
       )
     } finally {
       setRunningId(null)
@@ -200,10 +231,14 @@ export default function App() {
     try {
       const report = await runInvestigationWithPdf(id, file)
       setActiveReport(report)
-      await loadInvestigations()
+      setInvestigations((current) =>
+        current.map((item) =>
+          item.id === id ? { ...item, status: 'COMPLETED' } : item,
+        ),
+      )
     } catch (err) {
       setReportError(
-          err instanceof Error ? err.message : 'Unable to verify PDF document',
+        err instanceof Error ? err.message : 'Unable to verify PDF document',
       )
     } finally {
       setRunningId(null)
@@ -504,20 +539,46 @@ export default function App() {
 
                     <div className="investigation-actions">
                   <span className="input-hint">
-                    Specific claims produce sharper citations · Press ⌘/Ctrl + Enter to save
-                  </span>
+                Specific claims produce sharper citations · Press ⌘/Ctrl + Enter to run
+              </span>
 
-                      <button
-                          className="start-button"
-                          type="button"
-                          disabled={!question.trim() || submitting}
-                          onClick={() => void handleCreateInvestigation()}
-                      >
-                        {submitting ? 'Saving…' : 'Create investigation'}
-                      </button>
-                    </div>
+              <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                <label
+                  className="secondary-button"
+                  style={{
+                    cursor: !question.trim() || submitting || runningId !== null ? 'not-allowed' : 'pointer',
+                    opacity: !question.trim() || submitting || runningId !== null ? 0.55 : 1,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    margin: 0,
+                  }}
+                >
+                  Run against PDF
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    disabled={!question.trim() || submitting || runningId !== null}
+                    style={{ display: 'none' }}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0]
+                      event.target.value = ''
+                      void handleCreateAndRunPdf(file)
+                    }}
+                  />
+                </label>
 
-                    {investigationError && (
+                <button
+                  className="start-button"
+                  type="button"
+                  disabled={!question.trim() || submitting || runningId !== null}
+                  onClick={() => void handleCreateInvestigation()}
+                >
+                  {submitting ? 'Starting...' : 'Run research'}
+                </button>
+              </div>
+            </div>
+
+            {investigationError && (
                         <p role="alert" className="alert-banner error">
                           {investigationError}
                         </p>
