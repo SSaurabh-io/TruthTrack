@@ -3,7 +3,9 @@ server:
   forward-headers-strategy: framework
   servlet:
     session:
+      timeout: 7d
       cookie:
+        max-age: 7d
         same-site: ${SESSION_COOKIE_SAME_SITE:lax}
         secure: ${SESSION_COOKIE_SECURE:false}
         http-only: true
