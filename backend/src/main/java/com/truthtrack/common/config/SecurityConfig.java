@@ -62,7 +62,7 @@ public class SecurityConfig {
                                 CookieCsrfTokenRepository.withHttpOnlyFalse()
                         )
                         .csrfTokenRequestHandler(csrfTokenRequestHandler)
-                        .ignoringRequestMatchers("/api/v1/auth/register")
+                        .ignoringRequestMatchers("/api/v1/auth/register", "/api/v1/auth/demo")
                 )
                 .authenticationProvider(authenticationProvider)
 
@@ -70,6 +70,7 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/api/v1/auth/register",
                                 "/api/v1/auth/login",
+                                "/api/v1/auth/demo",
                                 "/api/v1/auth/verify-email",
                                 "/api/v1/auth/resend-verification",
                                 "/api/v1/auth/forgot-password",
