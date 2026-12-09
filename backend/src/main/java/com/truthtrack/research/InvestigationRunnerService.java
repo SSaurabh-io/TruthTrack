@@ -130,17 +130,12 @@ public class InvestigationRunnerService {
             }
 
             Map<String, RetrievedSource> uniqueSources = new LinkedHashMap<>();
-            for (CompletableFuture<ProviderResult> future : futures) {
-                ProviderResult result = future.join();
-                evidenceRepository.saveResearchQuery(
-                        investigationId,
-                        result.provider(),
-                        result.query(),
-                        result.status(),
-                        result.sources().size()
-                );
-                for (RetrievedSource src : result.sources()) {
-                    uniqueSources.putIfAbsent(src.canonicalUrl(), src);
+            List<ProviderResult> providerResults = futures.stream()
+                    .map(CompletableFuture::join)
+                    .toList();
+            for (ProviderResult result : providerResults) {
+                for (RetrievedSource srcItem : result.sources()) {
+                    uniqueSources.putIfAbsent(srcItem.canonicalUrl(), srcItem);
                 }
             }
 
@@ -148,38 +143,64 @@ public class InvestigationRunnerService {
             List<VerificationReportResponse.SourceSummary> savedSources = new ArrayList<>();
             List<StoredPassage> storedPassages = new ArrayList<>();
 
-            for (RetrievedSource source : uniqueSources.values()) {
-                long sourceId = evidenceRepository.upsertSource(source);
-                String hash = sha256(source.extractText());
-                String method = switch (source.provider()) {
-                    case "TAVILY_WEB" -> "TAVILY_WEB_EXTRACT";
-                    case "EUROPE_PMC" -> "EUROPE_PMC_ABSTRACT";
-                    case "CROSSREF" -> "CROSSREF_ABSTRACT";
-                    case "CLINICAL_TRIALS" -> "CLINICAL_TRIALS_V2";
-                    default -> "WIKIPEDIA_API_EXTRACT";
-                };
-                long versionId = evidenceRepository.upsertSourceVersion(sourceId, hash, method);
+            record SourcePersistResult(
+                    VerificationReportResponse.SourceSummary summary,
+                    List<StoredPassage> passages
+            ) {}
 
-                savedSources.add(new VerificationReportResponse.SourceSummary(
-                        sourceId,
-                        source.title(),
-                        source.url(),
-                        source.publisher(),
-                        source.provider()
-                ));
+            try (java.util.concurrent.ExecutorService dbPool = java.util.concurrent.Executors.newFixedThreadPool(5)) {
+                List<CompletableFuture<Void>> querySaves = providerResults.stream()
+                        .map(result -> CompletableFuture.runAsync(() -> evidenceRepository.saveResearchQuery(
+                                investigationId,
+                                result.provider(),
+                                result.query(),
+                                result.status(),
+                                result.sources().size()
+                        ), dbPool))
+                        .toList();
 
-                List<String> paragraphs = splitIntoPassages(source.extractText(), 2);
-                for (int i = 0; i < paragraphs.size(); i++) {
-                    String text = paragraphs.get(i);
-                    long passageId = evidenceRepository.savePassage(versionId, null, i, text);
-                    storedPassages.add(new StoredPassage(
-                            passageId,
-                            source.title(),
-                            source.url(),
-                            source.publisher(),
-                            null,
-                            text
-                    ));
+                List<CompletableFuture<SourcePersistResult>> sourceSaves = uniqueSources.values().stream()
+                        .map(source -> CompletableFuture.supplyAsync(() -> {
+                            long sourceId = evidenceRepository.upsertSource(source);
+                            String hash = sha256(source.extractText());
+                            String method = switch (source.provider()) {
+                                case "TAVILY_WEB" -> "TAVILY_WEB_EXTRACT";
+                                case "EUROPE_PMC" -> "EUROPE_PMC_ABSTRACT";
+                                case "CROSSREF" -> "CROSSREF_ABSTRACT";
+                                case "CLINICAL_TRIALS" -> "CLINICAL_TRIALS_V2";
+                                default -> "WIKIPEDIA_API_EXTRACT";
+                            };
+                            long versionId = evidenceRepository.upsertSourceVersion(sourceId, hash, method);
+                            VerificationReportResponse.SourceSummary summary = new VerificationReportResponse.SourceSummary(
+                                    sourceId,
+                                    source.title(),
+                                    source.url(),
+                                    source.publisher(),
+                                    source.provider()
+                            );
+                            List<String> paragraphs = splitIntoPassages(source.extractText(), 2);
+                            List<StoredPassage> sourcePassages = new ArrayList<>();
+                            for (int i = 0; i < paragraphs.size(); i++) {
+                                String text = paragraphs.get(i);
+                                long passageId = evidenceRepository.savePassage(versionId, null, i, text);
+                                sourcePassages.add(new StoredPassage(
+                                        passageId,
+                                        source.title(),
+                                        source.url(),
+                                        source.publisher(),
+                                        null,
+                                        text
+                                ));
+                            }
+                            return new SourcePersistResult(summary, sourcePassages);
+                        }, dbPool))
+                        .toList();
+
+                querySaves.forEach(CompletableFuture::join);
+                for (CompletableFuture<SourcePersistResult> f : sourceSaves) {
+                    SourcePersistResult persisted = f.join();
+                    savedSources.add(persisted.summary());
+                    storedPassages.addAll(persisted.passages());
                 }
             }
 
@@ -356,7 +377,7 @@ public class InvestigationRunnerService {
         List<ScoredEvidence> neutral = new ArrayList<>();
 
         List<PassageEvaluation> evaluations;
-        try (java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(3)) {
+        try (java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(Math.min(Math.max(candidatePassages.size(), 1), 5))) {
             List<CompletableFuture<PassageEvaluation>> evalFutures = candidatePassages.stream()
                     .map(passage -> CompletableFuture.supplyAsync(
                             () -> evaluateSinglePassageIsolated(plan.claim(), passage, medicalMode),
@@ -367,6 +388,15 @@ public class InvestigationRunnerService {
                     .toList();
         }
 
+        record PreparedEvidence(
+                StoredPassage passage,
+                PassageEvaluation eval,
+                String finalStance,
+                String finalReasoning,
+                String verifiedQuote
+        ) {}
+
+        List<PreparedEvidence> prepared = new ArrayList<>();
         for (int i = 0; i < candidatePassages.size(); i++) {
             StoredPassage passage = candidatePassages.get(i);
             PassageEvaluation eval = evaluations.get(i);
@@ -381,19 +411,30 @@ public class InvestigationRunnerService {
                 verifiedQuote = "";
                 finalReasoning = "Downgraded to NEUTRAL because the passage did not contain a direct verbatim quote proving or contradicting the claim.";
             }
+            prepared.add(new PreparedEvidence(passage, eval, finalStance, finalReasoning, verifiedQuote));
+        }
 
-            long evidenceId = evidenceRepository.saveEvidenceItem(
-                    claimId,
-                    passage.passageId(),
-                    finalStance,
-                    eval.relevance(),
-                    finalReasoning
-            );
+        List<Long> evidenceIds;
+        try (java.util.concurrent.ExecutorService dbPool = java.util.concurrent.Executors.newFixedThreadPool(Math.min(Math.max(prepared.size(), 1), 5))) {
+            List<CompletableFuture<Long>> idFutures = prepared.stream()
+                    .map(item -> CompletableFuture.supplyAsync(() -> evidenceRepository.saveEvidenceItem(
+                            claimId,
+                            item.passage().passageId(),
+                            item.finalStance(),
+                            item.eval().relevance(),
+                            item.finalReasoning()
+                    ), dbPool))
+                    .toList();
+            evidenceIds = idFutures.stream().map(CompletableFuture::join).toList();
+        }
 
-            if ("IRRELEVANT".equals(finalStance)) {
+        for (int i = 0; i < prepared.size(); i++) {
+            PreparedEvidence item = prepared.get(i);
+            long evidenceId = evidenceIds.get(i);
+            if ("IRRELEVANT".equals(item.finalStance())) {
                 continue;
             }
-
+            StoredPassage passage = item.passage();
             VerificationReportResponse.EvidenceCitation citation =
                     new VerificationReportResponse.EvidenceCitation(
                             passage.passageId(),
@@ -402,14 +443,14 @@ public class InvestigationRunnerService {
                             passage.publisher(),
                             passage.pageNumber(),
                             passage.passageText(),
-                            verifiedQuote,
-                            finalStance,
-                            eval.relevance(),
-                            finalReasoning
+                            item.verifiedQuote(),
+                            item.finalStance(),
+                            item.eval().relevance(),
+                            item.finalReasoning()
                     );
 
             ScoredEvidence scored = new ScoredEvidence(evidenceId, citation);
-            switch (finalStance) {
+            switch (item.finalStance()) {
                 case "SUPPORTS" -> supporting.add(scored);
                 case "CONTRADICTS" -> contradicting.add(scored);
                 default -> neutral.add(scored);
